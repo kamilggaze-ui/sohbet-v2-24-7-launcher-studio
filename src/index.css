@@ -1,0 +1,145 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+@keyframes bannerPan {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+@keyframes framePulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.22); }
+}
+
+@keyframes frameSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+@keyframes snowFall {
+  0% { transform: translateY(-16px) translateX(0px) rotate(0deg); opacity: 0; }
+  12% { opacity: 0.95; }
+  85% { opacity: 0.9; }
+  100% { transform: translateY(130px) translateX(14px) rotate(120deg); opacity: 0; }
+}
+
+@keyframes cardSnowFall {
+  0% { transform: translateY(-20px) translateX(-4px) rotate(0deg); opacity: 0; }
+  10% { opacity: 0.92; }
+  88% { opacity: 0.85; }
+  100% { transform: translateY(380px) translateX(18px) rotate(180deg); opacity: 0; }
+}
+
+@keyframes starTwinkle {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+@keyframes fireworkBurst {
+  0% { transform: scale(0.35); opacity: 0.95; }
+  70% { transform: scale(1.15); opacity: 0.85; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+
+@keyframes gifWave {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(16deg) scale(1.1); }
+  75% { transform: rotate(-12deg) scale(1.1); }
+}
+
+@keyframes gifBounce {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-6px) scale(1.12); }
+}
+
+@keyframes gifShake {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(-10deg) scale(1.08); }
+  40% { transform: rotate(10deg) scale(1.08); }
+  60% { transform: rotate(-8deg); }
+  80% { transform: rotate(8deg); }
+}
+
+@keyframes gifBeat {
+  0%, 100% { transform: scale(1); }
+  30% { transform: scale(1.24); }
+  60% { transform: scale(1.06); }
+}
+
+@keyframes gifFloat {
+  0%, 100% { transform: translateY(2px); }
+  50% { transform: translateY(-5px); }
+}
+
+.animate-banner-pan {
+  animation: bannerPan 8s ease infinite;
+}
+
+.animate-frame-pulse {
+  animation: framePulse 2.8s ease-in-out infinite;
+}
+
+.animate-frame-spin {
+  animation: frameSpin 4s linear infinite;
+}
+
+.animate-snow-fall {
+  animation: snowFall 4.5s linear infinite;
+}
+
+.animate-card-snow {
+  animation: cardSnowFall 6.5s linear infinite;
+}
+
+.animate-star-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: starTwinkle 2.2s ease-in-out infinite;
+}
+
+.animate-firework-burst {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fireworkBurst 2.6s ease-out infinite;
+}
+
+.banner-grid-overlay {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+
+.animate-gif-wave {
+  display: inline-block;
+  animation: gifWave 1.4s ease-in-out infinite;
+}
+
+.animate-gif-bounce {
+  display: inline-block;
+  animation: gifBounce 1.1s ease-in-out infinite;
+}
+
+.animate-gif-shake {
+  display: inline-block;
+  animation: gifShake 1.3s ease-in-out infinite;
+}
+
+.animate-gif-beat {
+  display: inline-block;
+  animation: gifBeat 1.2s ease-in-out infinite;
+}
+
+.animate-gif-float {
+  display: inline-block;
+  animation: gifFloat 2s ease-in-out infinite;
+}

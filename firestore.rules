@@ -1,0 +1,528 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrapOwnerEmail() {
+      return isSignedIn() && request.auth.token.email == 'kamilggaze@gmail.com';
+    }
+
+    function isValidRoleValue(role) {
+      return role is string && role.size() >= 1 && role.size() <= 16 && role in ['owner', 'developer', 'admin', 'member', 'banned'];
+    }
+
+    function getCallerGlobalRole() {
+      return isBootstrapOwnerEmail()
+        ? 'owner'
+        : (exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'member')
+            : 'member');
+    }
+
+    function isNotGloballyBanned() {
+      return isSignedIn() && (isBootstrapOwnerEmail() || getCallerGlobalRole() != 'banned');
+    }
+
+    function isGlobalRoleManager() {
+      return isSignedIn() && getCallerGlobalRole() in ['owner', 'developer', 'admin'];
+    }
+
+    function canManageRoleTransition(callerRole, targetCurrentRole, nextRole) {
+      return callerRole in ['owner', 'developer', 'admin'] &&
+        nextRole in ['developer', 'admin', 'member', 'banned'] &&
+        targetCurrentRole != 'owner' &&
+        (
+          callerRole == 'owner' ||
+          (callerRole == 'developer' && nextRole in ['developer', 'admin', 'member', 'banned']) ||
+          (callerRole == 'admin' && targetCurrentRole in ['admin', 'member', 'banned'] && nextRole in ['admin', 'member', 'banned'])
+        );
+    }
+
+    function isServerMember(serverId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid));
+    }
+
+    function isActiveServerMember(serverId) {
+      return isNotGloballyBanned() &&
+        exists(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.role != 'banned';
+    }
+
+    function isServerOwner(serverId) {
+      return isNotGloballyBanned() && (
+        get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId == request.auth.uid ||
+        (serverId == 'sohbet-v3-resmi' && isBootstrapOwnerEmail())
+      );
+    }
+
+    function getCallerServerRole(serverId) {
+      return isServerOwner(serverId)
+        ? 'owner'
+        : (isGlobalRoleManager()
+            ? getCallerGlobalRole()
+            : (isServerMember(serverId)
+                ? get(/databases/$(database)/documents/servers/$(serverId)/members/$(request.auth.uid)).data.role
+                : 'member'));
+    }
+
+    function isServerModerator(serverId) {
+      return isNotGloballyBanned() && getCallerServerRole(serverId) in ['owner', 'developer', 'admin'];
+    }
+
+    function isNewYear2026Window() {
+      return request.time >= timestamp.date(2026, 12, 1) &&
+        request.time <= timestamp.date(2027, 1, 20);
+    }
+
+    function isPremiumNewYearCosmetic(value) {
+      return value is string && value.size() <= 64 && value.matches('^ny-.*');
+    }
+
+    function hasUserNy2026Premium(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('ny2026Premium', false) == true;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'username', 'status', 'isPublicProfile', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'username', 'photoURL', 'status', 'bio', 'bannerId', 'bannerUrl', 'frameId', 'ny2026Premium', 'role', 'isPublicProfile', 'createdAt', 'updatedAt']) &&
+        data.uid == uid &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 32 &&
+        data.username.matches('^[a-z0-9_\\.]+$') &&
+        data.status in ['online', 'idle', 'dnd', 'offline'] &&
+        data.isPublicProfile == true &&
+        (!('ny2026Premium' in data) || data.ny2026Premium is bool) &&
+        (!('role' in data) || isValidRoleValue(data.role)) &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 160)) &&
+        (!('bannerId' in data) || (data.bannerId is string && data.bannerId.size() <= 64 && (!isPremiumNewYearCosmetic(data.bannerId) || data.get('ny2026Premium', false) == true))) &&
+        (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 512)) &&
+        (!('frameId' in data) || (data.frameId is string && data.frameId.size() <= 64 && (!isPremiumNewYearCosmetic(data.frameId) || data.get('ny2026Premium', false) == true))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        data.uid == uid &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidServer(data, serverId) {
+      return data.keys().hasAll(['id', 'name', 'iconText', 'inviteCode', 'isPublic', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'iconText', 'inviteCode', 'bannerId', 'bannerUrl', 'tagText', 'tagColor', 'tagIcon', 'isPublic', 'ownerId', 'createdAt']) &&
+        data.id == serverId &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 48 &&
+        data.iconText is string && data.iconText.size() >= 1 && data.iconText.size() <= 4 &&
+        data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 24 &&
+        data.inviteCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('bannerId' in data) || (data.bannerId is string && data.bannerId.size() <= 64)) &&
+        (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 512)) &&
+        (!('tagText' in data) || (data.tagText is string && data.tagText.size() <= 5 && (data.tagText.size() == 0 || data.tagText.matches('^[a-zA-Z0-9_\\-]+$')))) &&
+        (!('tagColor' in data) || (data.tagColor is string && data.tagColor.size() <= 16 && data.tagColor.matches('^#[0-9a-fA-F]{6}$'))) &&
+        (!('tagIcon' in data) || (data.tagIcon is string && data.tagIcon.size() <= 16 && data.tagIcon in ['flame', 'crown', 'zap', 'shield', 'star', 'snowflake'])) &&
+        data.isPublic is bool &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidServerMember(data, serverId, memberId) {
+      return data.keys().hasAll(['uid', 'serverId', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['uid', 'serverId', 'role', 'joinedAt']) &&
+        data.uid == memberId &&
+        data.serverId == serverId &&
+        isValidId(data.uid) &&
+        isValidId(data.serverId) &&
+        isValidRoleValue(data.role) &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidVoiceMember(data, serverId, memberId) {
+      return data.keys().hasAll(['uid', 'serverId', 'channelId', 'muted', 'deafened', 'joinedAt']) &&
+        data.keys().hasOnly(['uid', 'serverId', 'channelId', 'muted', 'deafened', 'joinedAt']) &&
+        data.uid == memberId &&
+        data.serverId == serverId &&
+        isValidId(data.uid) &&
+        isValidId(data.serverId) &&
+        data.channelId is string && data.channelId.size() >= 1 && data.channelId.size() <= 64 &&
+        data.muted is bool &&
+        data.deafened is bool &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidChannel(data, serverId, channelId) {
+      return data.keys().hasAll(['id', 'serverId', 'name', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'serverId', 'name', 'topic', 'createdBy', 'createdAt']) &&
+        data.id == channelId &&
+        data.serverId == serverId &&
+        isValidId(data.id) &&
+        isValidId(data.serverId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 36 &&
+        (!('topic' in data) || (data.topic is string && data.topic.size() <= 120)) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidChannelMessage(data, serverId, channelId, messageId) {
+      return data.keys().hasAll(['id', 'serverId', 'channelId', 'authorId', 'authorName', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'serverId', 'channelId', 'authorId', 'authorName', 'authorAvatar', 'text', 'gifId', 'mediaUrl', 'isPinned', 'reactionTags', 'replyToId', 'replyToAuthor', 'replyToText', 'createdAt', 'editedAt']) &&
+        data.id == messageId &&
+        data.serverId == serverId &&
+        data.channelId == channelId &&
+        isValidId(data.id) &&
+        isValidId(data.serverId) &&
+        isValidId(data.channelId) &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 40 &&
+        (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 512)) &&
+        data.text is string && data.text.size() <= 2000 &&
+        (data.text.size() >= 1 || 'gifId' in data || 'mediaUrl' in data) &&
+        (!('gifId' in data) || (data.gifId is string && data.gifId.size() <= 64)) &&
+        (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 512)) &&
+        (!('isPinned' in data) || data.isPinned is bool) &&
+        (!('reactionTags' in data) || (data.reactionTags is list && data.reactionTags.size() <= 60 && (data.reactionTags.size() == 0 || data.reactionTags[0] is string))) &&
+        (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+        (!('replyToAuthor' in data) || (data.replyToAuthor is string && data.replyToAuthor.size() <= 40)) &&
+        (!('replyToText' in data) || (data.replyToText is string && data.replyToText.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        (!('editedAt' in data) || data.editedAt is timestamp);
+    }
+
+    function isValidDmThread(data, threadId) {
+      return data.keys().hasAll(['id', 'participantIds', 'createdAt', 'lastMessageAt']) &&
+        data.keys().hasOnly(['id', 'participantIds', 'lastMessageText', 'lastMessageAt', 'createdAt']) &&
+        data.id == threadId &&
+        isValidId(data.id) &&
+        data.participantIds is list &&
+        data.participantIds.size() == 2 &&
+        data.participantIds[0] is string && data.participantIds[0].size() <= 128 &&
+        data.participantIds[1] is string && data.participantIds[1].size() <= 128 &&
+        data.participantIds[0] != data.participantIds[1] &&
+        (!('lastMessageText' in data) || (data.lastMessageText is string && data.lastMessageText.size() <= 160)) &&
+        data.lastMessageAt is timestamp &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDmMessage(data, threadId, messageId) {
+      return data.keys().hasAll(['id', 'threadId', 'authorId', 'authorName', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'threadId', 'authorId', 'authorName', 'authorAvatar', 'text', 'gifId', 'mediaUrl', 'createdAt']) &&
+        data.id == messageId &&
+        data.threadId == threadId &&
+        isValidId(data.id) &&
+        isValidId(data.threadId) &&
+        data.authorId is string && isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 40 &&
+        (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 512)) &&
+        data.text is string && data.text.size() <= 2000 &&
+        (data.text.size() >= 1 || 'gifId' in data || 'mediaUrl' in data) &&
+        (!('gifId' in data) || (data.gifId is string && data.gifId.size() <= 64)) &&
+        (!('mediaUrl' in data) || (data.mediaUrl is string && data.mediaUrl.size() <= 512)) &&
+        data.createdAt is timestamp;
+    }
+
+    // Health connection probe doc (no PII, read-only single get)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Public user profiles (strictly no email/PII)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.isPublicProfile == true;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().get('ny2026Premium', false) == false || isNewYear2026Window()) &&
+        (
+          incoming().get('role', 'member') == 'member' ||
+          (isBootstrapOwnerEmail() && incoming().get('role', 'member') == 'owner')
+        );
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: User updates their own profile (blocked if banned; bootstrap owner may claim owner)
+          (
+            isOwner(userId) &&
+            isNotGloballyBanned() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'photoURL', 'status', 'bio', 'bannerId', 'bannerUrl', 'frameId', 'ny2026Premium', 'role', 'isPublicProfile', 'updatedAt']) &&
+            (
+              incoming().get('ny2026Premium', false) == existing().get('ny2026Premium', false) ||
+              (incoming().get('ny2026Premium', false) == true && isNewYear2026Window())
+            ) &&
+            (
+              incoming().get('role', 'member') == existing().get('role', 'member') ||
+              (isBootstrapOwnerEmail() && incoming().get('role', 'member') == 'owner')
+            )
+          ) ||
+          // Action 2: Owner / Developer / Admin updates another user's role
+          (
+            request.auth.uid != userId &&
+            isGlobalRoleManager() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']) &&
+            canManageRoleTransition(
+              getCallerGlobalRole(),
+              existing().get('role', 'member'),
+              incoming().get('role', 'member')
+            )
+          )
+        );
+
+      match /private/info {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().createdAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidUserPrivateInfo(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      }
+    }
+
+    // Discord Servers
+    match /servers/{serverId} {
+      allow get: if isSignedIn() && isValidId(serverId) &&
+        (resource == null || resource.data.isPublic == true || resource.data.ownerId == request.auth.uid || isServerMember(serverId));
+      allow list: if isSignedIn() &&
+        (resource.data.isPublic == true || resource.data.ownerId == request.auth.uid);
+      allow create: if isNotGloballyBanned() &&
+        isValidId(serverId) &&
+        isValidServer(incoming(), serverId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (!('bannerId' in incoming()) || !isPremiumNewYearCosmetic(incoming().bannerId) || hasUserNy2026Premium(request.auth.uid) || isNewYear2026Window());
+      allow update: if isNotGloballyBanned() &&
+        isValidId(serverId) &&
+        isValidServer(incoming(), serverId) &&
+        isServerOwner(serverId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'iconText', 'inviteCode', 'bannerId', 'bannerUrl', 'tagText', 'tagColor', 'tagIcon', 'isPublic']) &&
+        (!('bannerId' in incoming()) || !isPremiumNewYearCosmetic(incoming().bannerId) || hasUserNy2026Premium(request.auth.uid));
+      allow delete: if isNotGloballyBanned() &&
+        isValidId(serverId) &&
+        existing().ownerId == request.auth.uid;
+
+      // Server Members
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(serverId) && isValidId(memberId) &&
+          (request.auth.uid == memberId || isServerMember(serverId));
+        allow list: if isActiveServerMember(serverId) || isGlobalRoleManager();
+        allow create: if isOwner(memberId) &&
+          isNotGloballyBanned() &&
+          isValidId(serverId) &&
+          isValidId(memberId) &&
+          isValidServerMember(incoming(), serverId, memberId) &&
+          incoming().joinedAt == request.time &&
+          exists(/databases/$(database)/documents/servers/$(serverId)) &&
+          (
+            (incoming().role == 'member' &&
+              get(/databases/$(database)/documents/servers/$(serverId)).data.isPublic == true) ||
+            (incoming().role == 'owner' &&
+              (get(/databases/$(database)/documents/servers/$(serverId)).data.ownerId == request.auth.uid ||
+                (serverId == 'sohbet-v3-resmi' && isBootstrapOwnerEmail())))
+          );
+        allow update: if isNotGloballyBanned() &&
+          isValidId(serverId) &&
+          isValidId(memberId) &&
+          isValidServerMember(incoming(), serverId, memberId) &&
+          incoming().uid == existing().uid &&
+          incoming().serverId == existing().serverId &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role']) &&
+          (
+            // Bootstrap owner claims owner role on official server
+            (request.auth.uid == memberId &&
+              serverId == 'sohbet-v3-resmi' &&
+              isBootstrapOwnerEmail() &&
+              incoming().role == 'owner') ||
+            // Owner / Developer / Admin updates another member's server role
+            (request.auth.uid != memberId &&
+              isServerModerator(serverId) &&
+              canManageRoleTransition(
+                getCallerServerRole(serverId),
+                existing().role,
+                incoming().role
+              ))
+          );
+        allow delete: if isNotGloballyBanned() &&
+          isValidId(serverId) &&
+          isValidId(memberId) &&
+          (
+            (request.auth.uid == memberId && existing().role != 'owner' && existing().role != 'banned') ||
+            (isServerModerator(serverId) && memberId != request.auth.uid && existing().role != 'owner')
+          );
+      }
+
+      // Live Voice Channel Presence
+      match /voiceMembers/{memberId} {
+        allow get: if isActiveServerMember(serverId) && isValidId(serverId) && isValidId(memberId);
+        allow list: if isActiveServerMember(serverId);
+        allow create: if isOwner(memberId) &&
+          isActiveServerMember(serverId) &&
+          isValidId(serverId) &&
+          isValidId(memberId) &&
+          isValidVoiceMember(incoming(), serverId, memberId) &&
+          incoming().joinedAt == request.time;
+        allow update: if isOwner(memberId) &&
+          isActiveServerMember(serverId) &&
+          isValidId(serverId) &&
+          isValidId(memberId) &&
+          isValidVoiceMember(incoming(), serverId, memberId) &&
+          incoming().uid == existing().uid &&
+          incoming().serverId == existing().serverId &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['channelId', 'muted', 'deafened']);
+        allow delete: if isOwner(memberId) && isValidId(serverId) && isValidId(memberId);
+      }
+
+      // Text Channels
+      match /channels/{channelId} {
+        allow get: if isActiveServerMember(serverId) && isValidId(serverId) && isValidId(channelId);
+        allow list: if isActiveServerMember(serverId);
+        allow create: if isActiveServerMember(serverId) &&
+          isValidId(serverId) &&
+          isValidId(channelId) &&
+          isValidChannel(incoming(), serverId, channelId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if isServerModerator(serverId) &&
+          isValidId(serverId) &&
+          isValidId(channelId) &&
+          isValidChannel(incoming(), serverId, channelId) &&
+          incoming().id == existing().id &&
+          incoming().serverId == existing().serverId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'topic']);
+        allow delete: if isServerModerator(serverId) &&
+          isValidId(serverId) &&
+          isValidId(channelId);
+
+        // Channel Messages
+        match /messages/{messageId} {
+          allow get: if isActiveServerMember(serverId) && isValidId(serverId) && isValidId(channelId) && isValidId(messageId);
+          allow list: if isActiveServerMember(serverId);
+          allow create: if isActiveServerMember(serverId) &&
+            isValidId(serverId) &&
+            isValidId(channelId) &&
+            isValidId(messageId) &&
+            isValidChannelMessage(incoming(), serverId, channelId, messageId) &&
+            incoming().authorId == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            !('editedAt' in incoming()) &&
+            exists(/databases/$(database)/documents/servers/$(serverId)/channels/$(channelId));
+          allow update: if isActiveServerMember(serverId) &&
+            isValidId(serverId) &&
+            isValidId(channelId) &&
+            isValidId(messageId) &&
+            isValidChannelMessage(incoming(), serverId, channelId, messageId) &&
+            incoming().id == existing().id &&
+            incoming().serverId == existing().serverId &&
+            incoming().channelId == existing().channelId &&
+            incoming().authorId == existing().authorId &&
+            incoming().authorName == existing().authorName &&
+            incoming().createdAt == existing().createdAt &&
+            (
+              // Action 1: Author edits text
+              (existing().authorId == request.auth.uid &&
+                incoming().editedAt == request.time &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt'])) ||
+              // Action 2: Member toggles reaction tag
+              (incoming().diff(existing()).affectedKeys().hasOnly(['reactionTags'])) ||
+              // Action 3: Server moderator or author pins/unpins message
+              ((existing().authorId == request.auth.uid || isServerModerator(serverId)) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['isPinned']))
+            );
+          allow delete: if isActiveServerMember(serverId) &&
+            isValidId(serverId) &&
+            isValidId(channelId) &&
+            isValidId(messageId) &&
+            (existing().authorId == request.auth.uid || isServerModerator(serverId));
+        }
+      }
+    }
+
+    // Direct Message Threads
+    match /dmThreads/{threadId} {
+      allow get: if isSignedIn() && isValidId(threadId) &&
+        (resource == null || request.auth.uid in resource.data.participantIds);
+      allow list: if isSignedIn() &&
+        request.auth.uid in resource.data.participantIds;
+      allow create: if isNotGloballyBanned() &&
+        isValidId(threadId) &&
+        isValidDmThread(incoming(), threadId) &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().createdAt == request.time &&
+        incoming().lastMessageAt == request.time;
+      allow update: if isNotGloballyBanned() &&
+        isValidId(threadId) &&
+        isValidDmThread(incoming(), threadId) &&
+        request.auth.uid in existing().participantIds &&
+        incoming().id == existing().id &&
+        incoming().participantIds == existing().participantIds &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastMessageAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageAt']);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(threadId) && isValidId(messageId) &&
+          request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+        allow list: if isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+        allow create: if isNotGloballyBanned() &&
+          isValidId(threadId) &&
+          isValidId(messageId) &&
+          isValidDmMessage(incoming(), threadId, messageId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+        allow delete: if isNotGloballyBanned() &&
+          isValidId(threadId) &&
+          isValidId(messageId) &&
+          existing().authorId == request.auth.uid &&
+          request.auth.uid in get(/databases/$(database)/documents/dmThreads/$(threadId)).data.participantIds;
+      }
+    }
+  }
+}

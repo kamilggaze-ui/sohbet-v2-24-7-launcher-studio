@@ -1,0 +1,6 @@
+{
+  "name": "Sohbet-v2 24/7 Launcher Studio",
+  "description": "Windows .bat launcher builder, 24/7 deployment guide, and instant auto-update code generator for Sohbet-v2.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
